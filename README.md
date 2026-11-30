@@ -1,104 +1,140 @@
 # FBBClib
-C++ library for numerical FBBC-detector simulations (for NICA project). 
 
-To meet the challenges of the fast monitoring of the beam-beam collisions of the
-high-intensity NICA beams, the compact MCP-based Fast Beam-Beam Collisions (FBBC) 
-detector with high timing properties was proposed in
-(A.A. Baldin, G.A. Feofilov, P. Har'yuzov, F.F. Valiev, NIMA, v.958, 1 (2020), 162154).
-The FBBC is based on the application of Microchannel plate detectors (Fig.1) for the
-precise determination of arrival times of charged particles produced in the nucleus-nucleus collisions at NICA.
+FBBClib is a C++ library for simulating the Fast Beam-Beam Collisions (FBBC)
+detector proposed for NICA. The detector uses annular microchannel plates (MCPs)
+on either side of the interaction point to measure when charged particles arrive.
+Each plate is divided into radial and azimuthal readout sectors.
 
-<img src="https://github.com/vsandul/fbbc-lib/blob/master/pictures/mcp_plate.png" width="340" height="270" />
+<table>
+  <tr>
+    <td><img src="pictures/fbbc.png" width="360" alt="MCP plate layout around the interaction point"></td>
+    <td><img src="pictures/mcp_plate.png" width="280" alt="Radial and azimuthal sectors of an MCP"></td>
+  </tr>
+</table>
 
-We supposed FBBC as two sets of MCPs placed on the left and right sides symmetrically
-from the interaction point (Fig.2). The number of MCPs on the single side is optional.
-We suppose every single MCP is a ring with some inner and outer diameters.
-MCP is separated into some amount of sectors, one of them
-is connected to a read-out electronic channel (Fig.1).
+## Build and run the ROOT example
 
-<img src="https://github.com/vsandul/fbbc-lib/blob/master/pictures/fbbc.png" width="420" height="290" />
+The library needs CMake 3.16 or later and a C++17 compiler. The example uses
+the ROOT 6 interpreter. [ROOT installation guide](https://root.cern/install/)
 
-## This library contains of 2 major files:
-- **fbbc-lib.h** which contains function prototypes and in which our
-FBBC-class members and ParticleFBBC structure are defined;
-- **fbbc-lib.cpp** in which the methods of your analysis are implemented;
+Run these commands from the repository root on macOS or Linux.
 
-## Support Functions description
+```sh
+cmake -S . -B build
+cmake --build build
 
-- **double RZtoEta(double r, double z)** - 
-calculates pseudorapidity η using formulas θ=atan(r/z) and η=-log(tan(θ/2)),
-where (r,φ,z) is given particle 
-coordinate (in cilindrical coordinates) relatively interaction point (0,0,0).
-- **double GetRandomNumber(const double first=0, const double last=1)** - 
-returns a random number, generated with uniform distribution in the interval [first, last].
-If no arguments, given interval equals [0, 1].
+export ROOT_INCLUDE_PATH="$PWD/include${ROOT_INCLUDE_PATH:+:$ROOT_INCLUDE_PATH}"
+case "$(uname -s)" in
+  Darwin) export DYLD_LIBRARY_PATH="$PWD/build${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}" ;;
+  Linux)  export LD_LIBRARY_PATH="$PWD/build${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ;;
+esac
+root -l -b -q example_script/example.cxx
+```
 
-## ParticleFBBC structure
-In short, this structure defines the way that FBBC "see" particles.
-It is supposed, that every particle in a single collision can be fully described (from a point of
-view of the FBBC detector facility) with:
-- index number **Id**,
-- energy **E**,
-- momentum **P**,
-- its longitudinal component **Pz**,
-- polar angle **Phi**,
-- **Z** coordinate of the interaction point.
+The example uses `#include <fbbc-lib.h>`. Cling loads the compiled `libfbbc`
+when it reads that header. `ROOT_INCLUDE_PATH` points to the header, and the
+platform's library search path points to `libfbbc`. To run interactively,
+start `root -l` from the same directory after exporting the paths.
 
-With knowledge of E, P, Pz, Phi, and Z we can calculate coordinates of particle contact with MCP plates
-and the time of this contact. Index number Id provides us an ability to go back from ParticleFBBC to the initial
-particle format (e.g. ROOT branch).
+```cpp
+.x example_script/example.cxx
+```
 
-## PartTime structure
-This structure contains the possible information about times of particles passed through the plate and registered by the detector, their Ids, and the number of MCP sector which registered the particle. Shortly speaking, *PartTime* is constructed with the next fields:
-- Time of arrival of a particle on MCP **Time**,
-- particle index number **Id**,
-- number of radial sector **Rad_sec**, which particle passed through,
-- number of angular sector **Ang_sec**, which particle passed through.
+The example reads the 101 entries in the bundled SMASH Au+Au sample at
+√s = 11 GeV, selects charged tracks and samples a Gaussian vertex position
+with σ = 250 mm. It writes six MCP time-of-flight histograms and one vertex-z histogram to
+`fbbc_example_output.root`. In an interactive session it also draws the first
+plate's time histogram and the vertex histogram. Both vertex sampling and MCP
+efficiency are stochastic.
 
-This information can be extracted later since method *GetOutputVector()* (see later) returns vectors of this structures.
+To use another input or output file, pass their paths to the macro.
 
+```sh
+root -l -b -q 'example_script/example.cxx("example_script/Particles.root", "build/my_output.root")'
+```
 
-## FBBCDetector class
-This is the main library class, which simulates the work of the FBBC detector facility. At the input it accepts 
-a vector of particles in ParticleFBBC format (vector<ParticleFBBC>). At the output is returns a vector of vectors
-of pairs <time, Id>, where Id is particle index number Id (see ParticleFBBC structure) and time is the time of particle
-contact with the i-th MCP plate of FBBC.
+Input files use a `TTree` named `particles` with integer `npart` and per-track
+arrays `p0`, `px`, `py`, `pz` (double) and `charge` (integer). The arrays
+contain `npart` elements per event.
 
-### Private variables and methods of FBBCDetector class
-- **vector<double> plates_distances** is the vector of distances of MCP plates from the detector center;
-- **size_t plates_number** is the number of plates (size of plates_distances vector);
-- **double r_in** is inner (small) radius of every MCP plate;
-- **double r_out** is outer (big) radius of every MCP plate;
-- **size_t rad_sec_num** is the number of radial sector separations;
-- **size_t ang_sec_num** is the number of angular sector separations;
-- **double efficiency** is the efficiency of every MCP plate (a probability
-to register particle which passed through MCP);
-- **double time_prec** is the time precision of every sector of every MCP plate;
-- **vector<ParticleFBBC> particles** is the vector of particles in considered event 
-(converted to ParticleFBBC format);
+If Apple Clang cannot find `<cstddef>`, build with the libc++ headers from
+the selected macOS SDK.
 
-- **vector<PartTime> PassThrowMCP(const size_t mcp_num)** is the method which "simulates" passage of particles through 
-MCP with a number *mcp_num* and returns vector of *PartTime*-structures, which contains 
-- **vector<vector<PartTime>> PassThrowDetector()** return the vector of the results of PassThrowMCP method 
-calcuations for every MCP plate.
+```sh
+CPLUS_INCLUDE_PATH="$(xcrun --show-sdk-path)/usr/include/c++/v1${CPLUS_INCLUDE_PATH:+:$CPLUS_INCLUDE_PATH}" \
+  cmake --build build
+```
 
-### Public methods of FBBCDetector class
-- **const size_t GetPlatesNumber() const** returns plates_number;
-- **const double GetEfficiency() const** returns efficiency;
-- **const double GetTimePrecision() const** returns time_prec;
-- **const double GetRInner() const** returns r_in;
-- **const double GetROuter() const** returns r_out;
-- **const size_t GetRadialSecNumber() const** returns rad_sec_num;
-- **const size_t GetAngularSecNumber() const** returns ang_sec_num;
-- **const vector<double> GetPlatesDistances() const** returns plates_distances vector;
-- **const vector<vector<double>> GetPlatesPseudorapidity() const** converts plates_distances, r_in, 
-r_out and Z coordinate of event into pseudorapidity interavals (using function RZtoEta) covered by 
-every MCP plate;
+## Use from C++
 
-- **void SetParticlesFBBC(const vector<ParticleFBBC> parts)** initializes "vector<ParticleFBBC> particles" from "parts" vector;
-- **vector<vector<PartTime>> GetOutputVector()** returns the result of PassThrowDetector() evaluation.
+```cpp
+#include <fbbc-lib.h>
 
+void simulateEvent()
+{
+    // Plate z coordinates, inner and outer radii, radial and angular sector
+    // counts, detection efficiency, and minimum resolvable time separation.
+    FBBCDetector detector({-500.0, 500.0}, 15.0, 25.0, 8, 8, 1.0, 50.0);
 
-## You can find an example of **fbbc-lib** usage in "example_script" folder
-For example the result of SMASH event generator(https://smash-transport.github.io/) 100 simulations of AuAu collisions at sqrt(s)=11GeV was used.
-To run the script one should type in the 'example_script' folder command (from a terminal): `root example.cxx`
+    // Track ID, energy, px, py, pz, vertex z.
+    detector.SetParticlesFBBC({
+        ParticleFBBC::FromCartesian(0, 1.01, 0.04, 0.0, 1.0, 0.0)
+    });
+
+    const auto hits = detector.GetOutputVector();
+    // hits[1][0] is the hit on the plate at +500 mm.
+}
+```
+
+In a standalone CMake project, link against the installed target.
+
+```cmake
+find_package(FBBClib CONFIG REQUIRED)
+target_link_libraries(my_analysis PRIVATE FBBClib::fbbc)
+```
+
+Install to a local prefix with `cmake --install build --prefix "$PWD/build/install"`
+and pass that prefix to the consuming project's `CMAKE_PREFIX_PATH`.
+If FBBClib is already part of your build via `add_subdirectory`, link the same
+target directly. The compiled library has no ROOT dependency.
+
+## Detector model and API
+
+- `ParticleFBBC::FromCartesian(id, energy, px, py, pz, vertexZ)` takes energy in
+  GeV, numerical momentum components in GeV/c and vertex z in mm. It converts
+  momentum to the historical storage convention for `ParticleFBBC::P` and
+  `Pz`, which is GeV·ps/mm. Existing aggregate initializers can keep passing
+  their historically scaled values. `Phi` is the azimuth in radians.
+- The model projects each track from its vertex along a straight line. The MCP
+  radius is `abs(plateZ - vertexZ) * pT / abs(pz)`, and time of flight is
+  `abs(plateZ - vertexZ) * energy / (abs(pz) * c)` when the numerical momentum
+  is in GeV/c and `c = 0.299792458 mm/ps`. A candidate must travel toward the
+  plate, reach its annulus and pass the efficiency draw. The caller selects
+  which tracks to simulate.
+- Radial sectors run from the inner to the outer radius. Angular sectors run
+  from −π to +π. Each sector includes its lower edge, and the final sector also
+  includes the upper edge. Each crossing maps to a single channel. In a
+  channel, a hit is recorded if it arrives more than `timePrecision` ps after
+  the last registered hit.
+- `GetOutputVector()` returns a `std::vector<std::vector<PartTime>>` in
+  ascending plate-z order. Each plate has an entry, including plates with no
+  hits. Its hits are ordered by radial sector, angular sector and then time.
+  Each hit carries `Time` in ps, the input track `Id` and zero-based
+  `Rad_sec` and `Ang_sec`. Each call runs the simulation for the current event.
+- `GetPlatesPseudorapidity()` returns one `{etaMin, etaMax}` interval per plate
+  for a vertex at z = 0. `RZtoEta(r, z)` computes pseudorapidity from cylindrical
+  radius and signed z displacement. `GetRandomNumber()` samples uniformly from
+  `[0, 1)` by default.
+- Detector geometry uses signed plate coordinates and radii in mm. The
+  constructor requires finite geometry, `0 <= innerRadius < outerRadius`,
+  positive sector counts, efficiency in `[0, 1]` and finite nonnegative time
+  precision. Invalid values raise `std::invalid_argument`.
+
+Run the detector checks with `(cd build && ctest --output-on-failure)`.
+
+The detector design is described by A. A. Baldin, G. A. Feofilov, P. Har'yuzov
+and F. F. Valiev in *Nuclear Instruments and Methods in Physics Research A*,
+vol. 958 (2020), article 162154. [Detector paper](https://doi.org/10.1016/j.nima.2019.04.108)
+
+The bundled event sample comes from [SMASH](https://smash-transport.github.io/).
+The library is distributed under the [GNU GPL](LICENSE).

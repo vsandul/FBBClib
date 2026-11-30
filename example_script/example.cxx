@@ -1,119 +1,140 @@
-#include "TFile.h"
-#include "TDirectory.h"
-#include "TH1.h"
-#include "TH1D.h"
-#include "TH1F.h"
-#include "TH2D.h"
-#include "TH3.h"
-#include "TTree.h"
-#include "TF1.h"
-#include <cmath>
+#include <fbbc-lib.h>
+
+#include <TCanvas.h>
+#include <TFile.h>
+#include <TH1D.h>
+#include <TROOT.h>
+#include <TString.h>
+#include <TTree.h>
+#include <TTreeReader.h>
+#include <TTreeReaderArray.h>
+#include <TTreeReaderValue.h>
+
+#include <cstddef>
+#include <filesystem>
+#include <iostream>
+#include <memory>
 #include <random>
+#include <stdexcept>
+#include <string>
+#include <system_error>
+#include <utility>
+#include <vector>
 
-#include "../src/fbbc-lib.h"
-#include "../src/fbbc-lib.cpp"
+void example(const char* inputPath = "example_script/Particles.root",
+             const char* outputPath = "fbbc_example_output.root")
+{
+    std::error_code fileError;
+    if (std::filesystem::equivalent(inputPath, outputPath, fileError)) {
+        throw std::invalid_argument("The input and output ROOT files must be different");
+    }
 
-const Double_t c = 0.299792458; // speed of light, mm/ps
+    std::unique_ptr<TFile> input(TFile::Open(inputPath, "READ"));
+    if (!input || input->IsZombie()) {
+        throw std::runtime_error(std::string("Cannot open input ROOT file: ") + inputPath);
+    }
 
-void example(){
-    //for Z vertex gambling
-    std::random_device rd{};
-    std::mt19937 gen{rd()};
-    std::normal_distribution<> d{0,250};
-    
-    vector<double> plt_coords = {-850, -630, -500, 500, 630, 850}; // MCP plates coordinates, mm
-    const int NumOfPlates = plt_coords.size();
-    double rin = 15; // inner radius of MCP plate rings, mm
-    double rout = 25; // outer radius of MCP plate rings, mm
-    int rad_sec_num = 8;
-    int ang_sec_num = 8;
-    double eff = 0.9; // MCP efficiency
-    double t_prec = 50; //MCP readout time precision, ps
+    TTree* tree = input->Get<TTree>("particles");
+    if (!tree) {
+        throw std::runtime_error("Input ROOT file has no TTree named particles");
+    }
+    const char* requiredBranches[] = {"npart", "p0", "px", "py", "pz", "charge"};
+    for (const char* branch : requiredBranches) {
+        if (!tree->GetBranch(branch)) {
+            throw std::runtime_error(std::string("Missing particles branch: ") + branch);
+        }
+    }
 
-    FBBCDetector detector(plt_coords, rin, rout, rad_sec_num, ang_sec_num, eff, t_prec); // FBBC detector object
+    TTreeReader reader(tree);
+    TTreeReaderValue<Int_t> trackCount(reader, "npart");
+    TTreeReaderArray<Double_t> energy(reader, "p0");
+    TTreeReaderArray<Double_t> px(reader, "px");
+    TTreeReaderArray<Double_t> py(reader, "py");
+    TTreeReaderArray<Double_t> pz(reader, "pz");
+    TTreeReaderArray<Int_t> charge(reader, "charge");
 
-    for(const auto i : detector.GetPlatesPseudorapidity()) // write MCP plate's covered pseudorapidity regions
-        cout << i[0] << ' ' << i[1] << endl;
+    // Plate positions and radii are in mm. Readout time precision is in ps.
+    FBBCDetector detector({-850, -630, -500, 500, 630, 850}, 15, 25, 8, 8, 0.9, 50);
+    const auto platePositions = detector.GetPlatesDistances();
+    const auto etaCoverage = detector.GetPlatesPseudorapidity();
+    std::vector<std::unique_ptr<TH1D>> timeHistograms;
+    for (std::size_t plate = 0; plate < platePositions.size(); ++plate) {
+        std::cout << "MCP at z = " << platePositions[plate] << " mm covers eta ["
+                  << etaCoverage[plate][0] << ", " << etaCoverage[plate][1] << "]\n";
 
-    vector <TH1D *> fHistTimeDistr(NumOfPlates);        //create time distribution histograms for particles,
-    for (int i = 0; i < NumOfPlates; i++)                //registered by different MCPs
-        fHistTimeDistr[i] = new TH1D (Form("Time distr. %d, %3.1f mm", i, plt_coords.at(i)),
-                                      Form("Time distr. %d, %3.1f mm; T, ps; counts", i, plt_coords.at(i)), 2000, 0, 40000);
-    TH1D *fHistZ = new TH1D("Z dist.", "Z dist.", 20, -50, 50);
+        const auto name = TString::Format("Time distr. %zu, %3.1f mm", plate, platePositions[plate]);
+        auto histogram = std::make_unique<TH1D>(name.Data(), name.Data(), 2000, 0, 40000);
+        histogram->GetXaxis()->SetTitle("Time of flight (ps)");
+        histogram->GetYaxis()->SetTitle("Hits");
+        histogram->SetDirectory(nullptr);
+        timeHistograms.push_back(std::move(histogram));
+    }
 
-    TFile file("Particles.root");     // output data of MC simulation in .root format
-    TTree* tree = (TTree*)file.Get("particles");
+    TH1D vertexHistogram("Z dist.", "Vertex z;z (mm);Events", 100, -1250, 1250);
+    vertexHistogram.SetDirectory(nullptr);
+    std::mt19937 generator{std::random_device{}()};
+    std::normal_distribution<double> sampleVertexZ{0.0, 250.0};
 
-    const int NMaxTrack = 15000;
-
-    Int_t ntracks;
-    Double_t impact;
-    Double_t p0[NMaxTrack];
-    Double_t px[NMaxTrack];
-    Double_t py[NMaxTrack];
-    Double_t pz[NMaxTrack]; //
-    Int_t pdgcode[NMaxTrack];
-    Int_t charge[NMaxTrack];
-
-    tree->SetBranchAddress("npart",    &ntracks );
-    tree->SetBranchAddress("impact_b", &impact  );
-    tree->SetBranchAddress("p0",       p0       );
-    tree->SetBranchAddress("px",       px       );
-    tree->SetBranchAddress("py",       py       );
-    tree->SetBranchAddress("pz",       pz       );
-    tree->SetBranchAddress("pdgcode",  pdgcode  );
-    tree->SetBranchAddress("charge",   charge   );
-
-    int nEvents = tree->GetEntries();
-    cout<< "\nNEvents = " << nEvents << endl;
-
-
-    // EVENT LOOP STARTS HERE :
-    cout << "Start of Event loop:\n";
-
-    for ( int iEvent = 0; iEvent < nEvents; iEvent++)
-    {
-        tree->GetEntry(iEvent);
-        if ( iEvent % 1 == 0 ) cout << "processing  " << (int)iEvent << "\r"; cout.flush();
-
-        double z_bias = d(gen); // Z coord. of event, mm
-        fHistZ->Fill(z_bias);
-        vector<ParticleFBBC> particles_fbbc; // vector of particles in event, converted into ParticleFBBC format
-
-        for ( int iTrack = 0; iTrack < ntracks; iTrack++ )
-        {
-            if(charge[iTrack] == 0) continue;
-            double p = sqrt(px[iTrack]*px[iTrack]+py[iTrack]*py[iTrack]+pz[iTrack]*pz[iTrack]);
-            double phi = atan2(py[iTrack], px[iTrack]);
-            ParticleFBBC part = {iTrack, p0[iTrack], p/c, pz[iTrack]/c, phi, z_bias }; // create particle in ParticleFBBC format
-            particles_fbbc.push_back(part);                                        // we devide momenta on speed of light
-        }                                                                           // to convert it from GeV to GeV/c
-
-        detector.SetParticlesFBBC(particles_fbbc); // Set the event to our FBBC detector
-        auto plates_out = detector.GetOutputVector(); //output of FBBC detector processing in format
-                                                        // vector<vector<pair<double, int>>> (plates<particles<[time, id]>>)
-        for(int i = 0; i < NumOfPlates; i++)
-        {   for(const auto [t, id, rad_sec, ang_sec] : plates_out[i]) // fill time distr. histos for all MCP in detector
-                fHistTimeDistr[i]->Fill(t);
+    const auto eventCount = tree->GetEntries();
+    for (Long64_t event = 0; event < eventCount; ++event) {
+        if (!reader.Next()) {
+            throw std::runtime_error("Cannot read particles entry " + std::to_string(event));
         }
 
+        const int tracks = *trackCount;
+        const auto size = static_cast<std::size_t>(tracks);
+        if (tracks < 0 || energy.GetSize() != size || px.GetSize() != size ||
+            py.GetSize() != size || pz.GetSize() != size || charge.GetSize() != size) {
+            throw std::runtime_error("Mismatched track counts in particles entry " +
+                                     std::to_string(event));
+        }
+
+        const double vertexZ = sampleVertexZ(generator);
+        vertexHistogram.Fill(vertexZ);
+
+        std::vector<ParticleFBBC> particles;
+        particles.reserve(size);
+        for (std::size_t track = 0; track < size; ++track) {
+            if (charge[track] != 0) {
+                particles.push_back(ParticleFBBC::FromCartesian(
+                    static_cast<int>(track), energy[track], px[track], py[track], pz[track], vertexZ));
+            }
+        }
+
+        detector.SetParticlesFBBC(std::move(particles));
+        const auto hits = detector.GetOutputVector();
+        for (std::size_t plate = 0; plate < hits.size(); ++plate) {
+            for (const PartTime& hit : hits[plate]) {
+                timeHistograms[plate]->Fill(hit.Time);
+            }
+        }
     }
-    
-    cout << endl;
 
-    TFile *fileOutput = new TFile( "example_output.root", "RECREATE" ); //write our histos in output file
-    for(const auto hist : fHistTimeDistr)
-        hist->Write();
-    fHistZ->Write();
-    fileOutput->Close();
-    
-    TCanvas *c1 = new TCanvas("c1","Canvas Example",200,10,1600,1200);
-    c1->Divide(2,1);
-    c1->cd(1);
-    fHistTimeDistr.at(0)->Draw();
-    c1->cd(2);
-    fHistZ->Draw();
+    std::unique_ptr<TFile> output(TFile::Open(outputPath, "RECREATE"));
+    if (!output || output->IsZombie()) {
+        throw std::runtime_error(std::string("Cannot create output ROOT file: ") + outputPath);
+    }
+    for (const auto& histogram : timeHistograms) {
+        if (output->WriteObject(histogram.get(), histogram->GetName()) <= 0) {
+            throw std::runtime_error(std::string("Cannot write histogram: ") + histogram->GetName());
+        }
+    }
+    if (output->WriteObject(&vertexHistogram, vertexHistogram.GetName()) <= 0) {
+        throw std::runtime_error("Cannot write the vertex histogram");
+    }
+    output->Close();
+    if (output->TestBit(TFile::kWriteError)) {
+        throw std::runtime_error(std::string("Error writing output ROOT file: ") + outputPath);
+    }
+    std::cout << "Processed " << eventCount << " events. Wrote " << outputPath << '\n';
 
-
-
+    if (!gROOT->IsBatch()) {
+        // ROOT manages the canvas and the copies drawn on it.
+        auto* canvas = new TCanvas("fbbcExample", "FBBC detector", 1000, 600);
+        canvas->Divide(2, 1);
+        canvas->cd(1);
+        timeHistograms.front()->DrawCopy();
+        canvas->cd(2);
+        vertexHistogram.DrawCopy();
+    }
 }

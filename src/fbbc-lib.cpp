@@ -1,168 +1,191 @@
-//fbbc-lib...
 #include "fbbc-lib.h"
-#include <exception>
-#include <list>
-#include <iostream>
 
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <random>
+#include <stdexcept>
+#include <tuple>
+#include <utility>
 
-bool operator ==(PartTime f1, PartTime f2){
-    if (f1.Id==f2.Id && f1.Time==f2.Time && f1.Rad_sec==f2.Rad_sec && f1.Ang_sec==f2.Ang_sec)
-        return true;
-    else
-        return false;
-}
+namespace {
 
-bool operator >(PartTime f1, PartTime f2){
-    if (f1.Time > f2.Time)
-        return true;
-    else
-        return false;
+std::size_t SectorIndex(double position, double lower, double upper, std::size_t count)
+{
+    const double index = (position - lower) / (upper - lower) * static_cast<double>(count);
+    return index >= static_cast<double>(count) ? count - 1 : static_cast<std::size_t>(index);
 }
 
-bool operator <(PartTime f1, PartTime f2){
-    if (f1.Time < f2.Time)
-        return true;
-    else
-        return false;
+} // namespace
+
+bool operator==(const PartTime& lhs, const PartTime& rhs)
+{
+    return std::tie(lhs.Time, lhs.Id, lhs.Rad_sec, lhs.Ang_sec) ==
+           std::tie(rhs.Time, rhs.Id, rhs.Rad_sec, rhs.Ang_sec);
 }
 
-//-------------------------------------------------------------
+bool operator<(const PartTime& lhs, const PartTime& rhs)
+{
+    return lhs.Time < rhs.Time;
+}
 
-double RZtoEta(double r, double z){
-	double theta = atan(r/z);
-	if (theta < 0)
-        theta += PI;
-	return -log(tan(theta/2));
+bool operator>(const PartTime& lhs, const PartTime& rhs)
+{
+    return rhs < lhs;
 }
-////
-double GetRandomNumber(const double first=0, const double last=1){
-	std::random_device rd; // rd is a random seed
-	std::default_random_engine generator(rd());
-	std::uniform_real_distribution<double> distribution(first, last);
-	return distribution(generator);
-}
-//--------------------------------------
 
-const size_t FBBCDetector::GetPlatesNumber() const {
-	return plates_number;
+double RZtoEta(double r, double z)
+{
+    if (r < 0.0 || (r == 0.0 && z == 0.0)) {
+        return std::numeric_limits<double>::quiet_NaN();
+    }
+    return std::asinh(z / std::abs(r));
 }
-////
-const double FBBCDetector::GetEfficiency() const{
-	return efficiency;
-}
-////
-const double FBBCDetector::GetTimePrecision() const{
-	return time_prec;
-}
-////
-const double FBBCDetector::GetRInner() const{
-	return r_in;
-}
-////
-const double FBBCDetector::GetROuter() const{
-	return r_out;
-}
-////
-const size_t FBBCDetector::GetRadialSecNumber() const{
-	return rad_sec_num;
-}
-////
-const size_t FBBCDetector::GetAngularSecNumber() const{
-	return ang_sec_num;
-}
-////
-const vector<double> FBBCDetector::GetPlatesDistances() const{
-	return plates_distances;
-}
-////
-const std::vector<std::vector<double>> FBBCDetector::GetPlatesPseudorapidity() const{
-	std::vector<std::vector<double>> result;
-	for(size_t i = 0; i < plates_number; i++){
-		result.push_back(
-			{min(RZtoEta(r_in, plates_distances.at(i)), RZtoEta(r_out, plates_distances.at(i))),
-			 max(RZtoEta(r_in, plates_distances.at(i)), RZtoEta(r_out, plates_distances.at(i)))}
-		);
-	}
-	return result;
-}
-////
-void FBBCDetector::SetParticlesFBBC(const std::vector<ParticleFBBC> parts){
-	particles = parts;
-}
-////
-vector<PartTime> FBBCDetector::PassThrowMCP(const size_t mcp_num){
-	const double c = SPEED_OF_LIGHT;
-	vector<vector<vector<PartTime>>> sector_counts(rad_sec_num, vector<vector<PartTime>>(ang_sec_num, vector<PartTime>())) ;
 
-	try{
-		for(const auto part : particles)
-		{
-			double detect_dist  = plates_distances.at(mcp_num) - part.Z;
-			double eta_part = atanh(part.Pz/part.P);
-			double DR = (r_out-r_in)/rad_sec_num;
-			double DPHI = 2*PI/ang_sec_num;
-			if (eta_part > max(RZtoEta(r_in, detect_dist), RZtoEta(r_out, detect_dist))
-			 || eta_part < min(RZtoEta(r_in, detect_dist), RZtoEta(r_out, detect_dist)) ) continue;
-			for(size_t r = 0; r < rad_sec_num; r++)
-			{
-				if (eta_part > max(RZtoEta(r_in+r*DR, detect_dist), RZtoEta(r_in+(r+1)*DR, detect_dist))
-				|| eta_part < min(RZtoEta(r_in+r*DR, detect_dist), RZtoEta(r_in+(r+1)*DR, detect_dist))  ) continue;
-				for (size_t phi = 0; phi < ang_sec_num; phi++)
-				{
-					if (part.Phi > -PI+(phi+1)*DPHI || part.Phi < -PI+phi*DPHI ) continue;
-					double number = GetRandomNumber(0, 1);
-					if (number > efficiency) continue;
-					double detect_time = (part.E/part.Pz)*detect_dist/(c*c);
-					sector_counts[r][phi].push_back({detect_time, part.Id, r, phi});
-				}
-			}
-		}
+double GetRandomNumber(double first, double last)
+{
+    if (!(first <= last) || !std::isfinite(last - first)) {
+        throw std::invalid_argument("Invalid uniform sampling interval");
+    }
+    if (first == last) {
+        return first;
+    }
 
-		vector<vector<vector<PartTime>>> sector_counts_reduced(rad_sec_num, vector<vector<PartTime>>(ang_sec_num, vector<PartTime>())) ;
-
-		for(size_t r = 0; r < rad_sec_num; r++)
-		{
-			for (size_t phi = 0; phi < ang_sec_num; phi++)
-			{
-				sort(sector_counts[r][phi].begin(), sector_counts[r][phi].end());
-				for(auto p_t : sector_counts[r][phi]){
-					if(sector_counts_reduced[r][phi].size() == 0){
-						sector_counts_reduced[r][phi].push_back(move(p_t));
-					} else {
-						if(sector_counts_reduced[r][phi].back().Time < p_t.Time - time_prec){
-							sector_counts_reduced[r][phi].push_back(move(p_t));
-						} else continue;
-					}
-				}
-			}
-		}
-
-		vector<PartTime> result;
-		for(size_t r = 0; r < rad_sec_num; r++)
-		{
-			for (size_t phi = 0; phi < ang_sec_num; phi++)
-			{
-				for(auto p_t : sector_counts_reduced[r][phi]){
-					result.push_back(p_t);
-				}
-			}
-		}
-
-		return result;
-
-	} catch (const out_of_range& e) {
-			cerr << "Error! There is no MCP with number " << mcp_num << endl;
-	}
+    thread_local std::mt19937_64 generator{std::random_device{}()};
+    return std::uniform_real_distribution<double>{first, last}(generator);
 }
-////
-std::vector<std::vector<PartTime>> FBBCDetector::PassThrowDetector(){
-	std::vector<std::vector<PartTime>> result;
-	for(size_t i = 0; i < plates_number; i++){
-		result.push_back(PassThrowMCP(i)); // проблема с пустыми детекторами - решить
-	}
-	return result;
+
+ParticleFBBC ParticleFBBC::FromCartesian(int id, double energy, double px, double py,
+                                        double pz, double vertexZ)
+{
+    return {id, energy, std::hypot(px, py, pz) / SPEED_OF_LIGHT,
+            pz / SPEED_OF_LIGHT, std::atan2(py, px), vertexZ};
 }
-////
-std::vector<std::vector<PartTime>> FBBCDetector::GetOutputVector(){
-	return PassThrowDetector();
+
+FBBCDetector::FBBCDetector(std::vector<double> plateDistances, double innerRadius,
+                           double outerRadius, std::size_t radialSectors,
+                           std::size_t angularSectors, double efficiency, double timePrecision)
+    : plateDistances_(std::move(plateDistances)),
+      innerRadius_(innerRadius),
+      outerRadius_(outerRadius),
+      radialSectors_(radialSectors),
+      angularSectors_(angularSectors),
+      efficiency_(efficiency),
+      timePrecision_(timePrecision)
+{
+    if (!(innerRadius_ >= 0.0 && outerRadius_ > innerRadius_) || !std::isfinite(outerRadius_)) {
+        throw std::invalid_argument("MCP radii must be finite and satisfy 0 <= inner < outer");
+    }
+    if (radialSectors_ == 0 || angularSectors_ == 0) {
+        throw std::invalid_argument("MCP sector counts must be positive");
+    }
+    if (!(efficiency_ >= 0.0 && efficiency_ <= 1.0)) {
+        throw std::invalid_argument("MCP efficiency must be in [0, 1]");
+    }
+    if (!(timePrecision_ >= 0.0) || !std::isfinite(timePrecision_)) {
+        throw std::invalid_argument("MCP time precision must be finite and nonnegative");
+    }
+    if (!std::all_of(plateDistances_.begin(), plateDistances_.end(),
+                     [](double z) { return std::isfinite(z); })) {
+        throw std::invalid_argument("MCP z coordinates must be finite");
+    }
+    std::sort(plateDistances_.begin(), plateDistances_.end());
+}
+
+std::size_t FBBCDetector::GetPlatesNumber() const { return plateDistances_.size(); }
+double FBBCDetector::GetEfficiency() const { return efficiency_; }
+double FBBCDetector::GetTimePrecision() const { return timePrecision_; }
+double FBBCDetector::GetRInner() const { return innerRadius_; }
+double FBBCDetector::GetROuter() const { return outerRadius_; }
+std::size_t FBBCDetector::GetRadialSecNumber() const { return radialSectors_; }
+std::size_t FBBCDetector::GetAngularSecNumber() const { return angularSectors_; }
+
+std::vector<double> FBBCDetector::GetPlatesDistances() const
+{
+    return plateDistances_;
+}
+
+std::vector<std::vector<double>> FBBCDetector::GetPlatesPseudorapidity() const
+{
+    std::vector<std::vector<double>> intervals;
+    intervals.reserve(plateDistances_.size());
+
+    for (double plateZ : plateDistances_) {
+        const double innerEta = plateZ == 0.0 ? 0.0 : RZtoEta(innerRadius_, plateZ);
+        const double outerEta = RZtoEta(outerRadius_, plateZ);
+        intervals.push_back({std::min(innerEta, outerEta), std::max(innerEta, outerEta)});
+    }
+    return intervals;
+}
+
+void FBBCDetector::SetParticlesFBBC(std::vector<ParticleFBBC> particles)
+{
+    particles_ = std::move(particles);
+}
+
+std::vector<PartTime> FBBCDetector::SimulatePlate(double plateZ) const
+{
+    if (efficiency_ == 0.0) {
+        return {};
+    }
+
+    std::vector<PartTime> hits;
+    for (const ParticleFBBC& particle : particles_) {
+        const double displacement = plateZ - particle.Z;
+        const double longitudinalMomentum = std::abs(particle.Pz);
+        if (!(particle.E > 0.0 && longitudinalMomentum > 0.0 &&
+              particle.P >= longitudinalMomentum && particle.Phi >= -PI && particle.Phi <= PI) ||
+            !std::isfinite(particle.P) || !std::isfinite(displacement) ||
+            displacement == 0.0 || std::signbit(displacement) != std::signbit(particle.Pz)) {
+            continue;
+        }
+
+        // A straight track reaches the plate at r = |dz| * pT / |pz|.
+        const double relativeDifference = (particle.P - longitudinalMomentum) / longitudinalMomentum;
+        const double radius = std::abs(displacement) *
+                              std::sqrt(relativeDifference * (relativeDifference + 2.0));
+        if (!(radius >= innerRadius_ && radius <= outerRadius_)) {
+            continue;
+        }
+
+        const double time = (displacement / particle.Pz) * particle.E /
+                            (SPEED_OF_LIGHT * SPEED_OF_LIGHT);
+        if (!std::isfinite(time) || (efficiency_ < 1.0 && GetRandomNumber() >= efficiency_)) {
+            continue;
+        }
+
+        hits.push_back({time, particle.Id,
+                        SectorIndex(radius, innerRadius_, outerRadius_, radialSectors_),
+                        SectorIndex(particle.Phi, -PI, PI, angularSectors_)});
+    }
+
+    std::stable_sort(hits.begin(), hits.end(), [](const PartTime& lhs, const PartTime& rhs) {
+        return std::tie(lhs.Rad_sec, lhs.Ang_sec, lhs.Time) <
+               std::tie(rhs.Rad_sec, rhs.Ang_sec, rhs.Time);
+    });
+
+    // Compare each hit with the last registered hit in its readout channel.
+    std::vector<PartTime> registeredHits;
+    registeredHits.reserve(hits.size());
+    for (const PartTime& hit : hits) {
+        if (!registeredHits.empty()) {
+            const PartTime& previous = registeredHits.back();
+            if (hit.Rad_sec == previous.Rad_sec && hit.Ang_sec == previous.Ang_sec &&
+                hit.Time - previous.Time <= timePrecision_) {
+                continue;
+            }
+        }
+        registeredHits.push_back(hit);
+    }
+    return registeredHits;
+}
+
+std::vector<std::vector<PartTime>> FBBCDetector::GetOutputVector()
+{
+    std::vector<std::vector<PartTime>> results;
+    results.reserve(plateDistances_.size());
+    for (double plateZ : plateDistances_) {
+        results.push_back(SimulatePlate(plateZ));
+    }
+    return results;
 }

@@ -1,0 +1,36 @@
+# CMake build directories and generated files
+/build/
+/build-*/
+/cmake-build-*/
+/CMakeCache.txt
+/CMakeFiles/
+/CTestTestfile.cmake
+/DartConfiguration.tcl
+/Testing/
+/Makefile
+/build.ninja
+/.ninja_deps
+/.ninja_log
+/cmake_install.cmake
+/compile_commands.json
+/install_manifest.txt
+
+# Compiled libraries and ROOT ACLiC artifacts
+*.o
+*.a
+*.so
+*.dylib
+*.dll
+*.pcm
+*.rootmap
+*_ACLiC_dict*
+*_C.d
+*_cxx.d
+
+# ROOT outputs and bundled example data
+*.root
+!/example_script/Particles.root
+!/example_script/example_output.root
+
+# macOS metadata
+.DS_Store
